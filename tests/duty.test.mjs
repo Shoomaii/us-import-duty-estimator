@@ -244,3 +244,33 @@ test('Fuzz & 5k-SKU scale invariants: 200 randomized batches produce 0 NaNs, non
   assert.equal(totalMpfCents, 67086); // Exact FY2027 formal cap $670.86
 });
 
+
+test('Formatting-only or malformed rate cells block export instead of becoming 0% (Codex Nov 30 finding)', () => {
+  const run = (rate) => analyzeBatchCsv(`SKU,Origin,HTS,Unit Cost,Qty,Base Rate\nA,VN,0000.00.0000,100,10,${rate}\n`, { isPro: true });
+
+  for (const bad of ['%', ' % ', '$', 'oops', '1e2', '0x10', '.', '-']) {
+    const r = run(bad);
+    assert.equal(r.errors.length, 1, `rate "${bad}" should be a row error`);
+    assert.equal(r.exportBlocked, true, `rate "${bad}" should block export`);
+    assert.equal(r.exportCsv, null, `rate "${bad}" should produce no export`);
+  }
+
+  // Empty cell still blocks as an unknown classification
+  const empty = run('');
+  assert.equal(empty.exportBlocked, true);
+
+  // Explicit zero and real percentages remain valid
+  const zero = run('0');
+  assert.equal(zero.errors.length, 0);
+  assert.equal(zero.exportBlocked, false);
+  assert.equal(zero.rows[0].breakdown.mfnDuty, 0);
+
+  const pct = run('7.5%');
+  assert.equal(pct.errors.length, 0);
+  assert.equal(pct.rows[0].breakdown.mfnDuty, 75);
+
+  // A unit cost of only "$" is rejected rather than treated as $0
+  const cost = analyzeBatchCsv('SKU,Origin,HTS,Unit Cost,Qty,Base Rate\nA,VN,0000.00.0000,$,10,5%\n', { isPro: true });
+  assert.equal(cost.errors.length, 1);
+  assert.match(cost.errors[0].message, /Invalid Unit Cost/);
+});

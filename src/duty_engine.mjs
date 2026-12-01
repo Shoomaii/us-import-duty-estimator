@@ -489,7 +489,12 @@ function parseMoney(raw, fallback = 0) {
   if (trimmed.includes(',') && !/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed)) {
     return NaN;
   }
-  const num = Number(trimmed.replace(/,/g, ''));
+  // Require a real numeric token once currency, percent and thousands
+  // formatting are removed. A cell holding only "%" or "$" must not
+  // become 0 (Number('') === 0), and hex/exponent forms are rejected.
+  const plain = trimmed.replace(/,/g, '');
+  if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(plain)) return NaN;
+  const num = Number(plain);
   return Number.isFinite(num) ? num : NaN;
 }
 
