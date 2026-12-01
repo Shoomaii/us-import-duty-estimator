@@ -1,11 +1,45 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+const SITE_URL = (process.env.SITE_URL || 'https://us-import-duty-estimator.shoomaii.workers.dev').replace(/\/+$/, '');
+if (!/^https:\/\/[^\s"'<>]+$/.test(SITE_URL)) throw new Error(`Invalid SITE_URL: ${SITE_URL}`);
+const CF_BEACON_TOKEN = process.env.CF_BEACON_TOKEN || '';
+if (CF_BEACON_TOKEN && !/^[a-f0-9]{32}$/i.test(CF_BEACON_TOKEN)) throw new Error('Invalid CF_BEACON_TOKEN (expected 32 hex characters)');
+// Cloudflare Web Analytics (free, cookie-less page views and referrers). Only added when a token is set.
+const ANALYTICS_TAG = CF_BEACON_TOKEN
+  ? `\n  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${CF_BEACON_TOKEN}"}'></script>`
+  : '';
+const SHARE_TAGS = `
+  <link rel="canonical" href="${SITE_URL}/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="${SITE_URL}/" />
+  <meta property="og:title" content="US import duty & landed cost for your whole SKU list" />
+  <meta property="og:description" content="Base duty, China Section 301, Section 232, FY2027 MPF and ocean HMF, plus margin and DDP price per SKU. Free for 5 SKUs, runs in your browser." />
+  <meta property="og:image" content="${SITE_URL}/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="US import duty & landed cost for your whole SKU list" />
+  <meta name="twitter:description" content="Base duty, China Section 301, Section 232, FY2027 MPF and ocean HMF, plus margin and DDP price per SKU. Free for 5 SKUs, runs in your browser." />
+  <meta name="twitter:image" content="${SITE_URL}/og.png" />${ANALYTICS_TAG}`;
+
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const engineSrc = fs.readFileSync(path.join(root, 'src', 'duty_engine.mjs'), 'utf8')
   .replace(/^export\s+/gm, '');
+
+const CONTACT_EMAIL = process.env.CONTACT_EMAIL || '';
+if (CONTACT_EMAIL && !/^[^\s@"'<>?]+@[^\s@"'<>?]+\.[a-z]{2,}$/i.test(CONTACT_EMAIL)) {
+  throw new Error(`Invalid CONTACT_EMAIL: ${CONTACT_EMAIL}`);
+}
+// No personal address is baked in. Without PRO_CHECKOUT_URL (or CONTACT_EMAIL) the Pro button shows "coming soon";
+// without SERVICE_URL (or CONTACT_EMAIL) the done-for-you offer is hidden.
+const PRO_HREF = process.env.PRO_CHECKOUT_URL || (CONTACT_EMAIL ? `mailto:${CONTACT_EMAIL}?subject=US%20Import%20Duty%20Estimator%20Offline%20Pro%20(%2419)&body=Hi%2C%20please%20send%20the%20checkout%20link%20for%20the%20US%20Import%20Duty%20Estimator%20Offline%20Pro%20HTML%20(%2419).` : '');
+const SERVICE_HREF = process.env.SERVICE_URL || (CONTACT_EMAIL ? `mailto:${CONTACT_EMAIL}?subject=Done-for-you%20landed%20cost%20sheet%20(%24149)&body=Hi%2C%20I%27d%20like%20a%20done-for-you%20landed-cost%20sheet.%20Store%20URL%3A%20%0AApprox.%20SKU%20count%3A%20%0AOrigin%20countries%3A%20` : '');
+for (const [name, v] of [['PRO_CHECKOUT_URL', PRO_HREF], ['SERVICE_URL', SERVICE_HREF]]) {
+  if (v && !/^(https:\/\/|mailto:)[^\s"'<>]+$/.test(v)) throw new Error(`Invalid ${name}: ${v}`);
+}
 
 function renderHtml({ isPro }) {
   const title = isPro
@@ -18,7 +52,7 @@ function renderHtml({ isPro }) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${title}</title>
-  <meta name="description" content="Calculate US import duties (Base MFN + China Section 301 + Section 232 + CBP MPF + Ocean HMF), full landed cost per unit, and Shopify DDP retail pricing — single SKU or batch CSV, 100% in your browser." />
+  <meta name="description" content="Calculate US import duties (Base MFN + China Section 301 + Section 232 + CBP MPF + Ocean HMF), full landed cost per unit, and Shopify DDP retail pricing — single SKU or batch CSV, 100% in your browser." />${isPro ? '' : SHARE_TAGS}
   <style>
     :root {
       --bg: #f6f7f5;
@@ -340,12 +374,12 @@ function renderHtml({ isPro }) {
           <strong>Need Unlimited SKUs + Shopify/ERP Landed Cost CSV &amp; DDP Runbook Exports?</strong>
           <div style="font-size:13.5px;color:var(--muted);">Free web preview shows the first 5 SKUs. Get the <strong>Offline Pro Single-File HTML ($19 one-time)</strong> — runs 100% locally with zero subscription, unlimited SKUs, and 1-click CSV + Markdown runbook exports.</div>
         </div>
-        <a class="btn btn-primary" href="${process.env.PRO_CHECKOUT_URL || 'mailto:jshoomaii@gmail.com?subject=US%20Import%20Duty%20Estimator%20Offline%20Pro%20(%2419)&body=Hi%2C%20please%20send%20the%20checkout%20link%20for%20the%20US%20Import%20Duty%20Estimator%20Offline%20Pro%20HTML%20(%2419).'}" ${process.env.PRO_CHECKOUT_URL ? 'target="_blank" rel="noopener"' : ''}>Get Offline Pro ($19)</a>
+        ${PRO_HREF ? `<a class="btn btn-primary" href="${PRO_HREF}" ${PRO_HREF.startsWith('https://') ? 'target="_blank" rel="noopener"' : ''}>Get Offline Pro ($19)</a>` : `<span class="btn btn-primary" aria-disabled="true" style="opacity:.6;cursor:default;">Offline Pro ($19): coming soon</span>`}
       </div>
-      <div id="serviceCta" style="margin-top:12px;padding:12px 14px;border:1px dashed #cbd5e1;border-radius:10px;font-size:13.5px;color:var(--muted);">
+      ${SERVICE_HREF ? `<div id="serviceCta" style="margin-top:12px;padding:12px 14px;border:1px dashed #cbd5e1;border-radius:10px;font-size:13.5px;color:var(--muted);">
         <strong>Rather not do it yourself?</strong> Send your SKU list (product, HTS code if known, origin country, unit cost) and get back a reviewed landed-cost + suggested DDP retail price sheet ready for Shopify/Amazon import within 48h. <strong>Flat $149 up to 500 SKUs.</strong>
-        <a href="${process.env.SERVICE_URL || 'mailto:jshoomaii@gmail.com?subject=Done-for-you%20landed%20cost%20sheet%20(%24149)&body=Hi%2C%20I%27d%20like%20a%20done-for-you%20landed-cost%20sheet.%20Store%20URL%3A%20%0AApprox.%20SKU%20count%3A%20%0AOrigin%20countries%3A%20'}" style="font-weight:600;">Request a done-for-you sheet &rarr;</a>
-      </div>
+        <a href="${SERVICE_HREF}" style="font-weight:600;">Request a done-for-you sheet &rarr;</a>
+      </div>` : ''}
       `}
     </section>
 
@@ -355,8 +389,9 @@ function renderHtml({ isPro }) {
   </div>
 
   <script>
+  (() => {
     const IS_PRO = ${isPro ? 'true' : 'false'};
-    ${engineSrc}
+    ${isPro ? engineSrc : engineSrc.replace('isPro = false,', '_requestedPro = false,').replace(/const visibleRows = isPro \? computed : computed\.slice\(0, CBP_RULES\.freePreviewSkuLimit\);\s*const truncatedCount = isPro \? 0 : Math\.max\(0, computed\.length - CBP_RULES\.freePreviewSkuLimit\);\s*const exportBlocked = errors\.length > 0 \|\| computed\.length === 0 \|\| !isPro;/, 'const isPro = false;\n  const visibleRows = computed.slice(0, CBP_RULES.freePreviewSkuLimit);\n  const truncatedCount = Math.max(0, computed.length - CBP_RULES.freePreviewSkuLimit);\n  const exportBlocked = true;')}
 
     const SAMPLE_CSV = [
       'SKU,Product,Origin,HTS,Unit Cost,Qty,Freight,Mode,Retail Price,USMCA',
@@ -490,23 +525,53 @@ function renderHtml({ isPro }) {
     const BATCH_PAGE_SIZE = 250;
     let lastBatch = null;
     let batchVisibleLimit = BATCH_PAGE_SIZE;
+    let fileLoadSeq = 0;
+    let activeFileLoadSeq = 0;
+    let activeFileReader = null;
 
-    function invalidateBatch(reason = 'Batch inputs changed — click "Analyze Batch SKUs" to refresh results before exporting.') {
-      if (IS_PRO) {
-        document.getElementById('btnDlCsv').disabled = true;
-        document.getElementById('btnDlRunbook').disabled = true;
-      }
-      if (!lastBatch) return;
+    function clearBatchViews() {
+      document.getElementById('batchSummary').classList.add('hidden');
+      document.getElementById('batchTableWrap').classList.add('hidden');
+      document.getElementById('batchPager').classList.add('hidden');
+      document.getElementById('btnMoreSkus').disabled = true;
+    }
+
+    function invalidateBatch(
+      reason = 'Batch inputs changed — click "Analyze Batch SKUs" to refresh results before exporting.',
+      tone = 'warn',
+      forceShow = false
+    ) {
+      ${isPro ? `document.getElementById('btnDlCsv').disabled = true;
+      document.getElementById('btnDlRunbook').disabled = true;` : ''}
+      document.getElementById('btnMoreSkus').disabled = true;
+      const hadBatch = Boolean(lastBatch);
       lastBatch = null;
+      if (!hadBatch && !forceShow) return;
       if (reason) {
-        document.getElementById('batchAlerts').innerHTML = \`<div class="alert alert-warn"><strong>Analysis out of date (exports disabled):</strong> \${esc(reason)}</div>\`;
+        const cls = tone === 'err' ? 'alert alert-err' : 'alert alert-warn';
+        const prefix = tone === 'err' ? 'File error (exports disabled):' : 'Analysis out of date (exports disabled):';
+        document.getElementById('batchAlerts').innerHTML = \`<div class="\${cls}"><strong>\${prefix}</strong> \${esc(reason)}</div>\`;
       }
+    }
+
+    function cancelActiveFileLoad() {
+      fileLoadSeq += 1;
+      activeFileLoadSeq = 0;
+      if (activeFileReader && typeof activeFileReader.abort === 'function') {
+        try { activeFileReader.abort(); } catch {}
+      }
+      activeFileReader = null;
+      document.getElementById('btnAnalyzeBatch').disabled = false;
     }
 
     ['batchCsvText','batchEntryDate','batchEntryBasis','batchExtraRate','batchMargin','batchMode','batchBroker'].forEach((id) => {
       const el = document.getElementById(id);
-      el.addEventListener('input', () => invalidateBatch());
-      el.addEventListener('change', () => invalidateBatch());
+      const onEdit = () => {
+        if (id === 'batchCsvText') cancelActiveFileLoad();
+        invalidateBatch();
+      };
+      el.addEventListener('input', onEdit);
+      el.addEventListener('change', onEdit);
     });
 
     function renderBatchRows(res) {
@@ -526,11 +591,14 @@ function renderHtml({ isPro }) {
         </tr>\`;
       }).join('');
       const pager = document.getElementById('batchPager');
+      const moreBtn = document.getElementById('btnMoreSkus');
       if (res.rows.length > slice.length) {
         pager.classList.remove('hidden');
+        moreBtn.disabled = false;
         document.getElementById('batchPagerInfo').textContent = \`Showing \${slice.length.toLocaleString()} of \${res.rows.length.toLocaleString()} SKUs (exports include all \${res.totalSkus.toLocaleString()} SKUs)\`;
       } else {
         pager.classList.add('hidden');
+        moreBtn.disabled = true;
       }
     }
 
@@ -541,16 +609,20 @@ function renderHtml({ isPro }) {
     });
 
     function runBatch() {
+      if (activeFileLoadSeq) return;
       const text = document.getElementById('batchCsvText').value;
       batchVisibleLimit = BATCH_PAGE_SIZE;
+      const rawExtra = document.getElementById('batchExtraRate').value;
+      const rawMargin = document.getElementById('batchMargin').value;
+      const rawBroker = document.getElementById('batchBroker').value;
       const res = analyzeBatchCsv(text, {
         isPro: IS_PRO,
         entryDate: document.getElementById('batchEntryDate').value || DEFAULT_ENTRY_DATE,
         entryBasis: document.getElementById('batchEntryBasis').value,
-        defaultExtraTariffRate: Number(document.getElementById('batchExtraRate').value || 0),
-        defaultTargetMarginPct: Number(document.getElementById('batchMargin').value || 60),
+        defaultExtraTariffRate: rawExtra === '' ? 0 : Number(rawExtra),
+        defaultTargetMarginPct: rawMargin === '' ? '' : Number(rawMargin),
         defaultShippingMode: document.getElementById('batchMode').value,
-        defaultBrokerFee: Number(document.getElementById('batchBroker').value || 0),
+        defaultBrokerFee: rawBroker === '' ? 0 : Number(rawBroker),
       });
       lastBatch = res;
 
@@ -578,63 +650,76 @@ function renderHtml({ isPro }) {
 
         renderBatchRows(res);
       } else {
-        sumEl.classList.add('hidden');
-        wrapEl.classList.add('hidden');
-        document.getElementById('batchPager').classList.add('hidden');
+        clearBatchViews();
       }
 
-      if (IS_PRO) {
-        document.getElementById('btnDlCsv').disabled = res.exportBlocked;
-        document.getElementById('btnDlRunbook').disabled = res.exportBlocked;
-      }
+      ${isPro ? `document.getElementById('btnDlCsv').disabled = res.exportBlocked;
+      document.getElementById('btnDlRunbook').disabled = res.exportBlocked;` : ''}
     }
 
     document.getElementById('btnLoadSampleCsv').addEventListener('click', () => {
+      cancelActiveFileLoad();
       document.getElementById('batchCsvText').value = SAMPLE_CSV;
       runBatch();
     });
     document.getElementById('btnAnalyzeBatch').addEventListener('click', runBatch);
     document.getElementById('btnClearBatch').addEventListener('click', () => {
+      cancelActiveFileLoad();
       document.getElementById('batchCsvText').value = '';
       document.getElementById('batchAlerts').innerHTML = '';
-      document.getElementById('batchSummary').classList.add('hidden');
-      document.getElementById('batchTableWrap').classList.add('hidden');
-      document.getElementById('batchPager').classList.add('hidden');
+      clearBatchViews();
       invalidateBatch('');
     });
     document.getElementById('csvFileInput').addEventListener('change', (ev) => {
       const f = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
       if (!f) return;
-      invalidateBatch('Loading replacement CSV file...');
+      cancelActiveFileLoad();
+      const seq = ++fileLoadSeq;
+      activeFileLoadSeq = seq;
+      document.getElementById('btnAnalyzeBatch').disabled = true;
+      invalidateBatch('Loading replacement CSV file...', 'warn', true);
       const reader = new FileReader();
+      activeFileReader = reader;
       reader.onload = () => {
+        if (seq !== fileLoadSeq) return;
+        activeFileLoadSeq = 0;
+        activeFileReader = null;
+        document.getElementById('btnAnalyzeBatch').disabled = false;
         document.getElementById('batchCsvText').value = String(reader.result || '');
-        ev.target.value = '';
         runBatch();
       };
       reader.onerror = () => {
-        ev.target.value = '';
-        invalidateBatch('Failed to read CSV file.');
+        if (seq !== fileLoadSeq) return;
+        activeFileLoadSeq = 0;
+        activeFileReader = null;
+        document.getElementById('btnAnalyzeBatch').disabled = false;
+        clearBatchViews();
+        invalidateBatch('Failed to read CSV file. Check file permissions and try again.', 'err', true);
       };
       reader.readAsText(f);
     });
 
-    if (IS_PRO) {
-      function dl(filename, content, mime) {
-        const blob = new Blob([content], { type: mime });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(a.href);
+    ${isPro ? `function dl(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      if (document.body && typeof document.body.appendChild === 'function') {
+        document.body.appendChild(a);
       }
-      document.getElementById('btnDlCsv').addEventListener('click', () => {
-        if (lastBatch && !lastBatch.exportBlocked && lastBatch.exportCsv) dl('us-landed-cost-breakdown.csv', lastBatch.exportCsv, 'text/csv;charset=utf-8');
-      });
-      document.getElementById('btnDlRunbook').addEventListener('click', () => {
-        if (lastBatch && !lastBatch.exportBlocked && lastBatch.runbookMd) dl('ddp-pricing-runbook.md', lastBatch.runbookMd, 'text/markdown;charset=utf-8');
-      });
+      a.click();
+      if (typeof a.remove === 'function') a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
+    document.getElementById('btnDlCsv').addEventListener('click', () => {
+      if (lastBatch && !lastBatch.exportBlocked && lastBatch.exportCsv) dl('us-landed-cost-breakdown.csv', lastBatch.exportCsv, 'text/csv;charset=utf-8');
+    });
+    document.getElementById('btnDlRunbook').addEventListener('click', () => {
+      if (lastBatch && !lastBatch.exportBlocked && lastBatch.runbookMd) dl('ddp-pricing-runbook.md', lastBatch.runbookMd, 'text/markdown;charset=utf-8');
+    });` : ''}
+  })();
   </script>
 </body>
 </html>
@@ -652,3 +737,10 @@ fs.writeFileSync(proPath, renderHtml({ isPro: true }), 'utf8');
 
 console.log(`Built Free Web Preview: ${freePath}`);
 console.log(`Built Offline Pro HTML: ${proPath}`);
+
+// Search-engine files for the free page (served from ./public).
+{
+  const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+  fs.writeFileSync(path.join(pub, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${SITE_URL}/sitemap.xml\n`);
+  fs.writeFileSync(path.join(pub, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><lastmod>${new Date().toISOString().slice(0, 10)}</lastmod></url>\n</urlset>\n`);
+}

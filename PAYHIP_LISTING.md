@@ -5,35 +5,72 @@
 
 ---
 
+## Competitor check (Dec 1, 2026) — why this listing leads with batch + one-time price
+| Option | What it does | Price |
+|---|---|---|
+| tariffsapi.com free calculator | One HTS code at a time: base duty, Section 301/232/338, MPF, HMF; full landed-cost breakdown needs a free email sign-in | Free |
+| tariffsapi.com Starter | Adds bulk CSV import, 1,000 API calls/month | $99/month ($74/month yearly) |
+| Brokerage/forwarder calculators (Flexport, Warp, AMZPrep) | Single-product or account-based tools | Free or tied to their services |
+| **This tool** | Whole SKU list from one CSV, landed cost per unit, margin and DDP retail price, works offline | **$19 once** |
+
+Our gaps, stated in the listing so buyers aren't surprised: 25 built-in HTS categories (other codes need you to enter the base rate), China Section 301 only (newer or other-country tariffs go in as one extra % for the batch), no AD/CVD.
+
 ## Product Title
 ```text
-US Import Duty & DDP Landed Cost Estimator (Offline Pro) — Unlimited Batch SKU CSV + FY2027 CBP MPF/HMF + Section 301/232
+Batch US Import Duty & Landed Cost Calculator — Whole SKU List, Offline, $19 Once
 ```
 
-## Suggested Price
-- **`$19` one-time** (no monthly SaaS subscription; instant download).
+## Price
+- **$19 one-time.** No subscription, instant download.
 
 ## Short Hook
 ```text
-Stop guessing US tariff impact across your catalog. Drop in your Shopify or supplier SKU CSV to calculate exact Base MFN + China Section 301 + Section 232 + FY2027 CBP MPF ($34.58–$670.86 formal / $2.77 informal) + Ocean HMF, see which SKUs just lost margin, and export a clean DDP pricing spreadsheet—100% offline in your browser.
+Free duty calculators price one HTS code at a time, and bulk CSV import usually means a monthly plan. Paste your whole SKU list here instead: get duty, MPF, HMF, landed cost per unit, margin and a DDP retail price for every SKU, in one file that runs offline.
 ```
 
 ## Full Description (Copy-Paste into Payhip)
 ```markdown
-Between post-de-minimis formal entries, stacked China Section 301 & Section 232 duties, and shifting reciprocal tariff scenarios, one bad spreadsheet formula can quietly erase 20%+ of your e-commerce gross margin.
+**Price your whole catalog's import costs in one go, for $19 once.**
 
-**US Import Duty & Landed Cost Estimator (Offline Pro)** is a single self-contained HTML workbench you open directly in your browser—**zero cloud uploads**, **zero per-lookup SaaS fees**, and **zero spreadsheet formulas to debug**.
+Free duty calculators handle one HTS code at a time. Tools that take a full CSV usually charge monthly. This is a single HTML file you open in your browser: drop in your supplier or Shopify SKU sheet and get every SKU's landed cost in seconds. Nothing is uploaded anywhere.
 
-### What You Get (Instant Download)
-- **`us-import-duty-estimator-pro.html`** — Works 100% offline forever on Mac, Windows, or Chromebook.
-- **Unlimited Batch SKU CSV Analyzer** — Drop in 10 or 5,000 SKUs (Shopify or factory cost sheets) in **Single Consolidated Entry** (exact pro-rata MPF) or **Separate Entry per SKU** mode.
-- **1-Click Export Pack:**
-  - `us-landed-cost-breakdown.csv` — Complete duty stack, entry-date-versioned CBP MPF/HMF, landed unit cost, current margin %, and recommended DDP retail price per SKU.
-  - `ddp-pricing-runbook.md` — Executive summary highlighting total cash outlay, China-origin exposure, and your worst margin-bleeding SKUs.
+**Try it free first:** the free web version prices up to 5 SKUs. Pro removes the limit and adds the exports below.
 
-### Built-In US CBP & Tariff Accuracy
-- **25 Pre-Loaded E-Commerce HTS Categories** (Apparel, Footwear, Electronics, Tumblers, Furniture, Beauty, Jewelry, Toys, Steel/Aluminum Hardware, Auto Parts) + strict validation that blocks silent zero-duty estimates on unknown HTS codes until you confirm a rate.
-- **Entry-Date-Versioned CBP MPF:** Official **FY2027** (effective Oct 1, 2026) `0.3464%` formal entry clamped to `$34.58`–`$670.86` and `$2.77` automated informal (plus FY2026 historical schedule `$32.71`–`$634.62` / `$2.62` for pre-Oct 1 entries); automatic `$0` MPF & `0%` MFN for USMCA-qualifying `CA`/`MX` goods.
-- **Ocean HMF (`0.125%`):** Applied automatically to ocean shipments and excluded on air, courier, and truck/rail.
-- **Reciprocal / Extra Tariff Scenario Modeling:** Stress-test your entire catalog against additional tariff hikes in one click.
+### What you get
+- **Unlimited batch CSV:** 10 or 5,000 SKUs, priced as one consolidated entry (MPF split across SKUs to the cent) or one entry per SKU
+- **Per SKU:** base duty, China Section 301, Section 232, MPF, ocean HMF, landed cost per unit, current margin and a suggested DDP retail price
+- **`us-landed-cost-breakdown.csv`:** the full duty stack for every SKU, ready for your spreadsheet
+- **`ddp-pricing-runbook.md`:** total cash outlay, China-origin exposure and the SKUs losing the most margin
+- **What-if tariffs:** add an extra tariff % across the batch to see the impact before it happens
+
+### Current rules built in
+- **CBP MPF for FY2027** (from Oct 1, 2026): 0.3464% of value, minimum $34.58, maximum $670.86 per formal entry; $2.77 for informal entries. FY2026 rates apply automatically to earlier entry dates.
+- **Ocean HMF** 0.125%, applied only to ocean shipments.
+- **USMCA:** $0 MPF and 0% base duty for qualifying Canada and Mexico goods.
+- **China Section 301** with the Hong Kong origin exemption; **Section 232** steel and aluminum.
+- **25 common e-commerce HTS categories** built in (apparel, footwear, electronics, drinkware, furniture, beauty, jewelry, toys, hardware, auto parts and more).
+
+### Built to avoid silent mistakes
+If an HTS code isn't built in, the tool stops and asks for its base rate instead of assuming 0%. Malformed numbers (a lone "%", "$" or text) are flagged as errors, not treated as zero, and the export stays locked until every row is valid.
+
+### Good to know
+- Estimates for planning and pricing, not a customs filing. Confirm classifications and rates with your customs broker.
+- China Section 301 is built in. For other or newer tariffs, enter them as an extra % for the batch.
+- Anti-dumping and countervailing duties are not included.
+- Works on Mac, Windows and Chromebook in any modern browser, fully offline.
 ```
+
+## FAQ (add to the Payhip page or answer in messages)
+**My HTS code isn't in the 25 categories. Can I still use it?**
+Yes. Add a "Base Rate" column with the rate from the HTS schedule (for example 4.5%). The tool uses it and shows the row as manually confirmed.
+
+**Does it cover the newest tariffs?**
+China Section 301, Section 232 and FY2027 MPF are built in. For other tariffs, use the extra tariff % to model them across the batch. Rates change often; check current rates with CBP or your broker.
+
+**Is my data uploaded?**
+No. The file runs in your browser with no network calls.
+
+**Can I try it first?**
+Yes. The free web version prices your first 5 SKUs with the same engine.
+
+> Refund wording and any free-updates promise are Hyon's call; add them here once decided.

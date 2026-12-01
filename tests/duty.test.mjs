@@ -261,7 +261,7 @@ test('Malformed and symbol-only CSV rates/money block export instead of collapsi
   assert.equal(blank.errors.length, 1);
 
   // 2. Lone '%' and other malformed tokens -> blocked (must NOT coerce to 0%)
-  for (const badRate of ['%', '%%', '$', '$%', '$7.5', '7.5%%', '.', '-', 'oops', '"1,2%"']) {
+  for (const badRate of ['%', ' % ', '%%', '$', '$%', '$7.5', '7.5%%', '.', '-', 'oops', '1e2', '0x10', '"1,2%"']) {
     const res = analyzeBatchCsv(makeCsv(badRate), { isPro: true, defaultExtraTariffRate: 0 });
     assert.equal(res.exportBlocked, true, `Expected exportBlocked=true for Base Rate ${badRate}`);
     assert.equal(res.exportCsv, null, `Expected exportCsv=null for Base Rate ${badRate}`);
@@ -399,6 +399,7 @@ test('Built Offline Pro HTML blocks CSV and Runbook downloads on malformed "%" B
       revokeObjectURL: () => {},
     },
     FileReader: class {},
+    setTimeout: (fn) => fn(),
   };
 
   vm.runInNewContext(scriptMatch[1], sandbox);
@@ -434,4 +435,78 @@ test('Built Offline Pro HTML blocks CSV and Runbook downloads on malformed "%" B
   assert.equal(downloads[1].download, 'ddp-pricing-runbook.md');
 });
 
+test('Bugbot regressions: 6-digit prefix Sec 301/232, consolidated $0-SKU & mixed USMCA MPF, blank inputs, Broker Fee CSV, Markdown escape, RFC 4180 quotes, Free-build isolation', () => {
+  // 1. 6-digit HTS + manual Base Rate preserves China Sec 301 & Sec 232 instead of silently zeroing
+  const prefixBatch = analyzeBatchCsv(
+    'SKU,Product,Origin,HTS,Unit Cost,Qty,Freight,Mode,Base Rate\nBOLT-1,Steel Bolts,CN,7318.15,5.00,100,50,ocean,0%\nCBL-1,USB Cable,CN,8544.42,2.00,500,50,air,2.6%\n',
+    { isPro: true, defaultExtraTariffRate: 0 }
+  );
+  assert.equal(prefixBatch.errors.length, 0);
+  assert.equal(prefixBatch.rows[0].rates.sec301, 25);
+  assert.equal(prefixBatch.rows[0].rates.sec232, 25);
+  assert.equal(prefixBatch.rows[0].entryType, 'formal');
+  assert.equal(prefixBatch.rows[1].rates.sec301, 25);
+  assert.equal(prefixBatch.rows[1].entryType, 'formal');
 
+  // Explicit Sec 301 / Sec 232 CSV columns can override defaults cleanly
+  const overrideBatch = analyzeBatchCsv(
+    'SKU,Product,Origin,HTS,Unit Cost,Qty,Base Rate,Sec 301,Sec 232\nBOLT-1,Steel Bolts,CN,7318.15,5.00,100,0%,0%,0%\n',
+    { isPro: true, defaultExtraTariffRate: 0 }
+  );
+  assert.equal(overrideBatch.errors.length, 0);
+  assert.equal(overrideBatch.rows[0].rates.sec301, 0);
+  assert.equal(overrideBatch.rows[0].rates.sec232, 0);
+
+  // 2. Consolidated MPF gives $0.00 SKU zero weight when paid SKUs exist
+  const zeroSample = analyzeBatchCsv(
+    'SKU,Origin,HTS,Unit Cost,Qty,Mode\nFREE-SAMPLE,VN,6109.10.00,0.00,1,air\nPAID-MINI,VN,6109.10.00,0.10,1,air\n',
+    { isPro: true, entryBasis: 'consolidated', entryDate: '2026-11-25' }
+  );
+  assert.equal(zeroSample.errors.length, 0);
+  assert.equal(zeroSample.rows[0].breakdown.mpfFee, 0);
+  assert.equal(zeroSample.rows[1].breakdown.mpfFee, 2.77);
+
+  // 3. Mixed USMCA ($3k) + non-USMCA ($1k) consolidated entry uses aggregate $4k value -> formal entry ($34.58)
+  const mixed = analyzeBatchCsv(
+    'SKU,Origin,HTS,Unit Cost,Qty,Mode,USMCA\nMX-BAG,MX,4202.21.90,30,100,truck,yes\nVN-TEE,VN,6109.10.00,10,100,air,no\n',
+    { isPro: true, entryBasis: 'consolidated', entryDate: '2026-11-25' }
+  );
+  assert.equal(mixed.errors.length, 0);
+  assert.equal(mixed.rows[0].entryType, 'formal');
+  assert.equal(mixed.rows[0].breakdown.mpfFee, 0);
+  assert.equal(mixed.rows[1].entryType, 'formal');
+  assert.equal(mixed.rows[1].breakdown.mpfFee, 34.58);
+
+  // 4. Blank unitCost and blank defaultTargetMarginPct are rejected instead of coercing to 0
+  assert.throws(() => calculateShipment({ unitCost: '', quantity: 10, origin: 'CN', presetId: 'cotton-tees' }), /Unit cost/);
+  const blankMargin = analyzeBatchCsv('SKU,Origin,HTS,Unit Cost,Qty\nA,VN,6109.10.00,10,10\n', { isPro: true, defaultTargetMarginPct: '' });
+  assert.equal(blankMargin.exportBlocked, true);
+  assert.match(blankMargin.errors[0].message, /Target DDP Margin/);
+
+  // 5. Broker Fee reconciles in exportCsv + summary, and Markdown injection is escaped in runbookMd
+  const mdBroker = analyzeBatchCsv(
+    'SKU,Product,Origin,HTS,Unit Cost,Qty,Freight,Mode,Retail Price\nTEE-1,"Shirt**\\n[Click](javascript:alert(1))",CN,6109.10.00,10,100,50,ocean,12\n',
+    { isPro: true, defaultBrokerFee: 200 }
+  );
+  assert.equal(mdBroker.errors.length, 0);
+  assert.equal(mdBroker.summary.totalBrokerFee, 200);
+  assert.ok(mdBroker.exportCsv.includes('Broker Fee ($)'));
+  assert.ok(mdBroker.exportCsv.includes(',200.00,'));
+  assert.ok(!mdBroker.runbookMd.includes('[Click](javascript:alert(1))'));
+
+  // 6. RFC 4180: leading space before quote succeeds; garbage after closing quote & ragged extra columns fail
+  const leadSpace = analyzeBatchCsv('SKU,Product,Origin,HTS,Unit Cost,Qty\nS1, "Shirt, Blue",VN,6109.10.00,10,100\n', { isPro: true });
+  assert.equal(leadSpace.errors.length, 0);
+  assert.equal(leadSpace.rows[0].title, 'Shirt, Blue');
+  const afterJunk = analyzeBatchCsv('SKU,Product,Origin,HTS,Unit Cost,Qty\nS1,"Shirt"junk,VN,6109.10.00,10,100\n', { isPro: true });
+  assert.equal(afterJunk.exportBlocked, true);
+  const ragged = analyzeBatchCsv('SKU,Product,Origin,HTS,Unit Cost,Qty\nS1,Shirt,Extra,VN,6109.10.00,10,100\n', { isPro: true });
+  assert.equal(ragged.exportBlocked, true);
+
+  // 7. Free public/index.html isolates engine inside IIFE and cannot be unlocked from global scope
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const freeHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const freeScript = freeHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
+  assert.ok(!freeScript.includes('btnDlCsv'));
+  assert.ok(freeScript.includes('const exportBlocked = true;'));
+});

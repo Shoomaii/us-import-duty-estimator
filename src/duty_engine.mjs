@@ -238,8 +238,8 @@ function assertNonNegFinite(val, label) {
  */
 export function calculateShipment(input) {
   const schedule = getCbpSchedule(input.entryDate || DEFAULT_ENTRY_DATE);
-  const unitCost = Number(input.unitCost);
-  const quantity = Number(input.quantity);
+  const unitCost = (input.unitCost === '' || input.unitCost === undefined || input.unitCost === null) ? NaN : Number(input.unitCost);
+  const quantity = (input.quantity === '' || input.quantity === undefined || input.quantity === null) ? NaN : Number(input.quantity);
   const freight = input.freight === '' || input.freight === undefined || input.freight === null ? 0 : Number(input.freight);
   const insurance = input.insurance === '' || input.insurance === undefined || input.insurance === null ? 0 : Number(input.insurance);
   const brokerFee = input.brokerFee === '' || input.brokerFee === undefined || input.brokerFee === null ? 0 : Number(input.brokerFee);
@@ -293,19 +293,24 @@ export function calculateShipment(input) {
   const usmcaApplied = Boolean(input.usmcaQualifying) && Boolean(country.usmca);
   const effectiveMfnRate = usmcaApplied ? 0 : rawMfnRate;
 
+  // Apply preset trade-remedy rates on exact matches AND 6-digit heading prefix matches
+  // unless explicitly overridden, so supplying a manual Base MFN Rate never silently zeroes Sec 301/232.
+  const presetRemedyApplicable = Boolean(preset && (matchType === 'exact' || matchType === 'prefix'));
   const applySec301 = input.applySec301 !== undefined ? Boolean(input.applySec301) : country.sec301Eligible;
-  const rawSec301Rate = input.sec301Rate !== undefined && input.sec301Rate !== '' && input.sec301Rate !== null
+  const hasExplicitSec301 = input.sec301Rate !== undefined && input.sec301Rate !== '' && input.sec301Rate !== null;
+  const rawSec301Rate = hasExplicitSec301
     ? Number(input.sec301Rate)
-    : (preset && (matchType === 'exact' || input.confirmPrefixFallback) ? preset.sec301Rate : 0);
+    : (presetRemedyApplicable ? preset.sec301Rate : 0);
   assertNonNegFinite(rawSec301Rate, 'Section 301 rate');
   const effectiveSec301Rate = (country.sec301Eligible && applySec301) ? rawSec301Rate : 0;
 
+  const hasExplicitSec232 = input.sec232Rate !== undefined && input.sec232Rate !== '' && input.sec232Rate !== null;
   const applySec232 = input.applySec232 !== undefined
     ? Boolean(input.applySec232)
-    : Boolean(preset && (matchType === 'exact' || input.confirmPrefixFallback) && preset.sec232Rate > 0);
-  const rawSec232Rate = input.sec232Rate !== undefined && input.sec232Rate !== '' && input.sec232Rate !== null
+    : (hasExplicitSec232 ? Number(input.sec232Rate) > 0 : Boolean(presetRemedyApplicable && preset.sec232Rate > 0));
+  const rawSec232Rate = hasExplicitSec232
     ? Number(input.sec232Rate)
-    : (preset && (matchType === 'exact' || input.confirmPrefixFallback) ? preset.sec232Rate : 0);
+    : (presetRemedyApplicable ? preset.sec232Rate : 0);
   assertNonNegFinite(rawSec232Rate, 'Section 232 rate');
   const effectiveSec232Rate = applySec232 ? rawSec232Rate : 0;
 
@@ -326,7 +331,7 @@ export function calculateShipment(input) {
     : 'informal';
 
   let mpfFee = 0;
-  if (input.mpfOverrideUsd !== undefined && input.mpfOverrideUsd !== null) {
+  if (input.mpfOverrideUsd !== undefined && input.mpfOverrideUsd !== null && input.mpfOverrideUsd !== '') {
     assertNonNegFinite(Number(input.mpfOverrideUsd), 'MPF override');
     mpfFee = round2(Number(input.mpfOverrideUsd));
   } else if (usmcaApplied) {
@@ -366,6 +371,9 @@ export function calculateShipment(input) {
   }
   if (effectiveSec232Rate > 0) {
     warnings.push(`Section 232 steel/aluminum derivative tariff (${effectiveSec232Rate}%) applied.`);
+  }
+  if (matchType === 'prefix' && preset && ((origin === 'CN' && !hasExplicitSec301 && preset.sec301Rate > 0) || (!hasExplicitSec232 && preset.sec232Rate > 0))) {
+    warnings.push(`6-digit heading ${preset.hts} trade-remedy rates (Sec 301/232) applied by default; supply explicit Sec 301 / Sec 232 columns if your 10-digit line differs.`);
   }
   if (entryType === 'formal' && customsValue <= schedule.formalThresholdUsd && hasTradeRemedy && !usmcaApplied) {
     warnings.push(`Formal entry MPF ($${mpfFee.toFixed(2)}, ${schedule.fiscalYear}) triggered because Section 301/232 goods are excluded from informal/de minimis entry.`);
@@ -433,6 +441,7 @@ export function parseCsv(text) {
   let field = '';
   let inQuotes = false;
   let fieldStart = true;
+  let afterQuote = false;
   let line = 1;
   let rowStartLine = 1;
 
@@ -445,12 +454,37 @@ export function parseCsv(text) {
           i += 1;
         } else {
           inQuotes = false;
+          afterQuote = true;
         }
       } else {
-        if (ch === '\n') line += 1;
+        if (ch === '\n' || (ch === '\r' && src[i + 1] !== '\n')) line += 1;
         field += ch;
       }
-    } else if (ch === '"' && fieldStart) {
+    } else if (afterQuote) {
+      if (ch === ',') {
+        row.push(field.trim());
+        field = '';
+        fieldStart = true;
+        afterQuote = false;
+      } else if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' && src[i + 1] === '\n') i += 1;
+        row.push(field.trim());
+        field = '';
+        fieldStart = true;
+        afterQuote = false;
+        if (row.some((c) => c !== '')) {
+          rows.push({ line: rowStartLine, cells: row });
+        }
+        row = [];
+        line += 1;
+        rowStartLine = line;
+      } else if (ch === ' ' || ch === '\t' || ch === '\u00A0') {
+        // Ignore harmless trailing whitespace after closing quote
+      } else {
+        return { rows: [], error: `Malformed CSV: unexpected character "${ch}" after closing quote on line ${line}.` };
+      }
+    } else if (ch === '"' && (fieldStart || /^[ \t\u00A0]+$/.test(field))) {
+      field = '';
       inQuotes = true;
       fieldStart = false;
     } else if (ch === ',') {
@@ -494,7 +528,6 @@ function parseMoney(raw, fallback = 0, { allowCurrency = true, allowPercent = fa
   if ((hasCurrency && !allowCurrency) || (hasPercent && !allowPercent) || (hasCurrency && hasPercent)) {
     return NaN;
   }
-
   if (hasCurrency) {
     body = body.replace(/^([-+]?)\s*[$€£¥]\s*/, '$1');
   } else if (hasPercent) {
@@ -533,6 +566,8 @@ function mapHeaderIndex(headers) {
     freight: find('freight', 'shipping', 'freightcost'),
     mode: find('mode', 'shippingmode', 'transport'),
     mfnRate: find('mfnrate', 'baserate', 'dutyrate', 'mfn'),
+    sec301Rate: find('sec301', 'sec301rate', 'section301', 'section301rate', 'chinasec301'),
+    sec232Rate: find('sec232', 'sec232rate', 'section232', 'section232rate'),
     retailPrice: find('retailprice', 'retail', 'price', 'msrp', 'shopifyprice'),
     usmca: find('usmca', 'cusma', 'fta'),
   };
@@ -540,8 +575,15 @@ function mapHeaderIndex(headers) {
 
 function escCsvCell(v, guardFormula = false) {
   let s = String(v ?? '');
-  if (guardFormula && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (guardFormula && /^[ \t]*[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function escMdInline(v) {
+  return String(v ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/([\\`*_{}[\]()#+\-.!<>|])/g, '\\$1')
+    .trim();
 }
 
 export function analyzeBatchCsv(csvText, options = {}) {
@@ -563,13 +605,16 @@ export function analyzeBatchCsv(csvText, options = {}) {
   } catch (err) {
     errors.push({ line: 0, message: err.message });
   }
-  if (!Number.isFinite(Number(defaultTargetMarginPct)) || Number(defaultTargetMarginPct) < 0 || Number(defaultTargetMarginPct) >= 99) {
+  const marginNum = (defaultTargetMarginPct === '' || defaultTargetMarginPct === null) ? NaN : Number(defaultTargetMarginPct);
+  if (!Number.isFinite(marginNum) || marginNum < 0 || marginNum >= 99) {
     errors.push({ line: 0, message: 'Target DDP Margin must be between 0% and 98.9%.' });
   }
-  if (!Number.isFinite(Number(defaultExtraTariffRate)) || Number(defaultExtraTariffRate) < 0) {
+  const extraRateNum = (defaultExtraTariffRate === '' || defaultExtraTariffRate === null) ? NaN : Number(defaultExtraTariffRate);
+  if (!Number.isFinite(extraRateNum) || extraRateNum < 0) {
     errors.push({ line: 0, message: 'Default Extra Tariff Rate must be >= 0%.' });
   }
-  if (!Number.isFinite(Number(defaultBrokerFee)) || Number(defaultBrokerFee) < 0) {
+  const brokerNum = (defaultBrokerFee === '' || defaultBrokerFee === null) ? NaN : Number(defaultBrokerFee);
+  if (!Number.isFinite(brokerNum) || brokerNum < 0) {
     errors.push({ line: 0, message: 'Broker Fee must be >= $0.' });
   }
   const cleanDefaultMode = normalizeShippingMode(defaultShippingMode);
@@ -602,6 +647,7 @@ export function analyzeBatchCsv(csvText, options = {}) {
     };
   }
 
+  const headerCount = parsed[0].cells.length;
   const col = mapHeaderIndex(parsed[0].cells);
   if (col.unitCost === -1) {
     return {
@@ -616,6 +662,14 @@ export function analyzeBatchCsv(csvText, options = {}) {
 
   for (let i = 1; i < parsed.length; i += 1) {
     const { line, cells } = parsed[i];
+    if (cells.length > headerCount) {
+      errors.push({
+        line,
+        sku: cells[col.sku >= 0 ? col.sku : 0] || `SKU-${i}`,
+        message: `Line ${line}: Row has ${cells.length} columns but header has ${headerCount}. Quote any cell containing a comma.`,
+      });
+      continue;
+    }
     const get = (idx) => (idx >= 0 && idx < cells.length ? cells[idx] : '');
 
     const sku = get(col.sku) || `SKU-${i}`;
@@ -639,6 +693,10 @@ export function analyzeBatchCsv(csvText, options = {}) {
     const freight = parseMoney(get(col.freight), 0, { allowCurrency: true, allowPercent: false });
     const rawMfn = get(col.mfnRate);
     const mfnRate = rawMfn !== '' ? parseMoney(rawMfn, NaN, { allowCurrency: false, allowPercent: true }) : undefined;
+    const rawSec301 = get(col.sec301Rate);
+    const sec301Rate = rawSec301 !== '' ? parseMoney(rawSec301, NaN, { allowCurrency: false, allowPercent: true }) : undefined;
+    const rawSec232 = get(col.sec232Rate);
+    const sec232Rate = rawSec232 !== '' ? parseMoney(rawSec232, NaN, { allowCurrency: false, allowPercent: true }) : undefined;
     const rawRetail = get(col.retailPrice);
     const retailPrice = rawRetail !== '' ? parseMoney(rawRetail, NaN, { allowCurrency: true, allowPercent: false }) : null;
 
@@ -656,6 +714,14 @@ export function analyzeBatchCsv(csvText, options = {}) {
     }
     if (mfnRate !== undefined && (!Number.isFinite(mfnRate) || mfnRate < 0)) {
       errors.push({ line, sku, message: `Line ${line} (${sku}): Invalid Base MFN Rate "${rawMfn}".` });
+      continue;
+    }
+    if (sec301Rate !== undefined && (!Number.isFinite(sec301Rate) || sec301Rate < 0)) {
+      errors.push({ line, sku, message: `Line ${line} (${sku}): Invalid Sec 301 Rate "${rawSec301}".` });
+      continue;
+    }
+    if (sec232Rate !== undefined && (!Number.isFinite(sec232Rate) || sec232Rate < 0)) {
+      errors.push({ line, sku, message: `Line ${line} (${sku}): Invalid Sec 232 Rate "${rawSec232}".` });
       continue;
     }
     if (retailPrice !== null && (!Number.isFinite(retailPrice) || retailPrice < 0)) {
@@ -688,7 +754,7 @@ export function analyzeBatchCsv(csvText, options = {}) {
 
     validInputs.push({
       line, sku, title, origin, htsCode: htsCode || 'CUSTOM', unitCost, quantity, freight,
-      shippingMode: mode, mfnRate, retailPrice, usmcaQualifying,
+      shippingMode: mode, mfnRate, sec301Rate, sec232Rate, retailPrice, usmcaQualifying,
     });
   }
 
@@ -700,24 +766,32 @@ export function analyzeBatchCsv(csvText, options = {}) {
       entryDate: schedule.entryDate,
       title: v.title, origin: v.origin, htsCode: v.htsCode, unitCost: v.unitCost,
       quantity: v.quantity, freight: v.freight, brokerFee: 0, shippingMode: v.shippingMode,
-      mfnRate: v.mfnRate, extraTariffRate: Number(defaultExtraTariffRate),
-      targetMarginPct: Number(defaultTargetMarginPct), currentRetailPrice: v.retailPrice,
+      mfnRate: v.mfnRate, sec301Rate: v.sec301Rate, sec232Rate: v.sec232Rate,
+      extraTariffRate: extraRateNum, targetMarginPct: marginNum, currentRetailPrice: v.retailPrice,
       usmcaQualifying: v.usmcaQualifying, confirmPrefixFallback,
     }));
 
+    let totalConsolidatedValue = 0;
     let nonUsmcaValue = 0;
+    let nonUsmcaCount = 0;
     let anyTradeRemedy = false;
-    const mpfWeights = prelim.map((p) => {
-      if (p.usmcaApplied) return 0;
-      nonUsmcaValue += p.customsValue;
+    for (const p of prelim) {
+      totalConsolidatedValue += p.customsValue;
+      if (!p.usmcaApplied) {
+        nonUsmcaValue += p.customsValue;
+        nonUsmcaCount += 1;
+      }
       if (p.rates.sec301 > 0 || p.rates.sec232 > 0) anyTradeRemedy = true;
-      return p.customsValue > 0 ? p.customsValue : 1;
-    });
+    }
 
-    const hasNonUsmca = mpfWeights.some((w) => w > 0);
-    if (hasNonUsmca) {
-      const isFormalEntry = nonUsmcaValue > schedule.formalThresholdUsd || anyTradeRemedy;
-      forceConsolidatedFormal = isFormalEntry;
+    const isFormalEntry = totalConsolidatedValue > schedule.formalThresholdUsd || anyTradeRemedy;
+    forceConsolidatedFormal = isFormalEntry;
+
+    if (nonUsmcaCount > 0) {
+      const mpfWeights = prelim.map((p) => {
+        if (p.usmcaApplied) return 0;
+        return nonUsmcaValue > 0 ? p.customsValue : 1;
+      });
       const totalEntryMpf = isFormalEntry
         ? round2(Math.min(schedule.mpfFormalMax, Math.max(schedule.mpfFormalMin, nonUsmcaValue * schedule.mpfFormalRate)))
         : schedule.mpfInformalFee;
@@ -727,10 +801,9 @@ export function analyzeBatchCsv(csvText, options = {}) {
     }
   }
 
-  const brokerFeeNum = Number(defaultBrokerFee);
-  const brokerByIndex = entryBasis === 'consolidated' && brokerFeeNum > 0
-    ? allocateCentsProRata(brokerFeeNum, validInputs.map((v) => round2(v.unitCost * v.quantity)))
-    : validInputs.map(() => brokerFeeNum);
+  const brokerByIndex = entryBasis === 'consolidated' && brokerNum > 0
+    ? allocateCentsProRata(brokerNum, validInputs.map((v) => round2(v.unitCost * v.quantity)))
+    : validInputs.map(() => brokerNum);
 
   const computed = validInputs.map((v, idx) => {
     const calc = calculateShipment({
@@ -744,8 +817,10 @@ export function analyzeBatchCsv(csvText, options = {}) {
       brokerFee: brokerByIndex[idx],
       shippingMode: v.shippingMode,
       mfnRate: v.mfnRate,
-      extraTariffRate: Number(defaultExtraTariffRate),
-      targetMarginPct: Number(defaultTargetMarginPct),
+      sec301Rate: v.sec301Rate,
+      sec232Rate: v.sec232Rate,
+      extraTariffRate: extraRateNum,
+      targetMarginPct: marginNum,
       currentRetailPrice: v.retailPrice,
       usmcaQualifying: v.usmcaQualifying,
       confirmPrefixFallback,
@@ -759,6 +834,7 @@ export function analyzeBatchCsv(csvText, options = {}) {
   const totalDuties = round2(computed.reduce((s, r) => s + r.breakdown.totalDuty, 0));
   const totalCbpFees = round2(computed.reduce((s, r) => s + r.breakdown.totalCbpFees, 0));
   const totalFreight = round2(computed.reduce((s, r) => s + r.freight, 0));
+  const totalBrokerFee = round2(computed.reduce((s, r) => s + r.brokerFee, 0));
   const totalLanded = round2(computed.reduce((s, r) => s + r.totalLandedCost, 0));
   const chinaSkus = computed.filter((r) => r.origin === 'CN').length;
   const marginAlertSkus = computed.filter((r) => r.currentMarginPct !== null && r.currentMarginPct < 30).length;
@@ -773,6 +849,7 @@ export function analyzeBatchCsv(csvText, options = {}) {
     totalDuties,
     totalCbpFees,
     totalFreight,
+    totalBrokerFee,
     totalLanded,
     blendedDutyPct: totalCustoms > 0 ? round2((totalDuties / totalCustoms) * 100) : 0,
     chinaSkus,
@@ -790,7 +867,7 @@ export function analyzeBatchCsv(csvText, options = {}) {
     const csvCols = [
       'SKU', 'Product', 'Origin', 'HTS Code', 'Entry Date', 'CBP FY', 'Mode', 'Entry Type', 'Qty', 'Unit FOB ($)',
       'Customs Value ($)', 'Base MFN %', 'Sec 301 %', 'Sec 232 %', 'Extra Tariff %',
-      'Total Duty ($)', 'CBP MPF ($)', 'Ocean HMF ($)', 'Freight ($)',
+      'Total Duty ($)', 'CBP MPF ($)', 'Ocean HMF ($)', 'Freight ($)', 'Broker Fee ($)',
       'Total Landed ($)', 'Landed Cost / Unit ($)', 'Current Retail ($)',
       'Current Net Margin %', 'Recommended DDP Price ($)',
     ];
@@ -801,7 +878,7 @@ export function analyzeBatchCsv(csvText, options = {}) {
         escCsvCell(r.entryDate), escCsvCell(r.fiscalYear),
         escCsvCell(r.shippingMode), escCsvCell(r.entryType), escCsvCell(r.quantity), escCsvCell(r.unitCost.toFixed(2)),
         escCsvCell(r.customsValue.toFixed(2)), escCsvCell(r.rates.mfn), escCsvCell(r.rates.sec301), escCsvCell(r.rates.sec232), escCsvCell(r.rates.extra),
-        escCsvCell(r.breakdown.totalDuty.toFixed(2)), escCsvCell(r.breakdown.mpfFee.toFixed(2)), escCsvCell(r.breakdown.hmfFee.toFixed(2)), escCsvCell(r.freight.toFixed(2)),
+        escCsvCell(r.breakdown.totalDuty.toFixed(2)), escCsvCell(r.breakdown.mpfFee.toFixed(2)), escCsvCell(r.breakdown.hmfFee.toFixed(2)), escCsvCell(r.freight.toFixed(2)), escCsvCell(r.brokerFee.toFixed(2)),
         escCsvCell(r.totalLandedCost.toFixed(2)), escCsvCell(r.landedCostPerUnit.toFixed(2)),
         escCsvCell(r.currentRetailPrice !== null ? r.currentRetailPrice.toFixed(2) : ''),
         escCsvCell(r.currentMarginPct !== null ? r.currentMarginPct.toFixed(1) : ''),
@@ -824,13 +901,14 @@ export function analyzeBatchCsv(csvText, options = {}) {
       `- **Total FOB Customs Value:** $${summary.totalCustoms.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
       `- **Total US Duties (MFN + Sec 301/232 + Scenario):** $${summary.totalDuties.toLocaleString('en-US', { minimumFractionDigits: 2 })} (${summary.blendedDutyPct}% blended)`,
       `- **Total CBP Fees (MPF + HMF):** $${summary.totalCbpFees.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+      `- **Total Broker Fees:** $${summary.totalBrokerFee.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
       `- **Total Landed Cash Outlay:** $${summary.totalLanded.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
       `- **China-Origin SKUs Exposed to Sec 301:** ${summary.chinaSkus}`,
       `- **SKUs Below 30% Net Landed Margin:** ${summary.marginAlertSkus}`,
       '',
       '## Highest Margin-Risk SKUs',
       ...(worstMargin.length
-        ? worstMargin.map((r) => `- **${r.sku} (${r.title})** — Origin: ${r.origin}, Landed: $${r.landedCostPerUnit.toFixed(2)}/unit, Retail: $${r.currentRetailPrice.toFixed(2)} (**${r.currentMarginPct.toFixed(1)}% margin**) → Recommended DDP Price: **$${r.recommendedDdpPrice.toFixed(2)}**`)
+        ? worstMargin.map((r) => `- **${escMdInline(r.sku)} (${escMdInline(r.title)})** — Origin: ${r.origin}, Landed: $${r.landedCostPerUnit.toFixed(2)}/unit, Retail: $${r.currentRetailPrice.toFixed(2)} (**${r.currentMarginPct.toFixed(1)}% margin**) → Recommended DDP Price: **$${r.recommendedDdpPrice.toFixed(2)}**`)
         : ['- No current retail prices supplied; review Recommended DDP Price column in `us-landed-cost-breakdown.csv`.']),
       '',
       '## Customs & Shopify DDP Checklist',
