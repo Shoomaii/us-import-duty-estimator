@@ -824,13 +824,29 @@ function parseCsv(text) {
   return { rows, error: null };
 }
 
-function parseMoney(raw, fallback = 0) {
-  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
-  const trimmed = String(raw).trim().replace(/^[$€£¥\s]+|[%\s]+$/g, '');
-  if (trimmed.includes(',') && !/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed)) {
+function parseMoney(raw, fallback = 0, { allowCurrency = true, allowPercent = false } = {}) {
+  if (raw === undefined || raw === null) return fallback;
+  const str = String(raw).trim();
+  if (str === '') return fallback;
+
+  let body = str;
+  const hasCurrency = /^[-+]?\s*[$€£¥]/.test(body);
+  const hasPercent = /%$/.test(body);
+  if ((hasCurrency && !allowCurrency) || (hasPercent && !allowPercent) || (hasCurrency && hasPercent)) {
     return NaN;
   }
-  const num = Number(trimmed.replace(/,/g, ''));
+
+  if (hasCurrency) {
+    body = body.replace(/^([-+]?)\s*[$€£¥]\s*/, '$1');
+  } else if (hasPercent) {
+    body = body.replace(/\s*%$/, '');
+  }
+
+  if (body === '' || !/^[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$|^[-+]?\.\d+$/.test(body)) {
+    return NaN;
+  }
+
+  const num = Number(body.replace(/,/g, ''));
   return Number.isFinite(num) ? num : NaN;
 }
 
@@ -959,13 +975,13 @@ function analyzeBatchCsv(csvText, options = {}) {
       continue;
     }
 
-    const unitCost = parseMoney(get(col.unitCost), NaN);
-    const quantity = parseMoney(get(col.quantity), 1);
-    const freight = parseMoney(get(col.freight), 0);
+    const unitCost = parseMoney(get(col.unitCost), NaN, { allowCurrency: true, allowPercent: false });
+    const quantity = parseMoney(get(col.quantity), 1, { allowCurrency: false, allowPercent: false });
+    const freight = parseMoney(get(col.freight), 0, { allowCurrency: true, allowPercent: false });
     const rawMfn = get(col.mfnRate);
-    const mfnRate = rawMfn !== '' ? parseMoney(rawMfn, NaN) : undefined;
+    const mfnRate = rawMfn !== '' ? parseMoney(rawMfn, NaN, { allowCurrency: false, allowPercent: true }) : undefined;
     const rawRetail = get(col.retailPrice);
-    const retailPrice = rawRetail !== '' ? parseMoney(rawRetail, NaN) : null;
+    const retailPrice = rawRetail !== '' ? parseMoney(rawRetail, NaN, { allowCurrency: true, allowPercent: false }) : null;
 
     if (!Number.isFinite(unitCost) || unitCost < 0) {
       errors.push({ line, sku, message: `Line ${line} (${sku}): Invalid Unit Cost "${get(col.unitCost)}".` });

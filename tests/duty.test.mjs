@@ -1,5 +1,10 @@
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import {
   MPF_SCHEDULES,
   allocateCentsProRata,
@@ -243,4 +248,190 @@ test('Fuzz & 5k-SKU scale invariants: 200 randomized batches produce 0 NaNs, non
   const totalMpfCents = big.rows.reduce((s, r) => s + Math.round(r.breakdown.mpfFee * 100), 0);
   assert.equal(totalMpfCents, 67086); // Exact FY2027 formal cap $670.86
 });
+
+test('Malformed and symbol-only CSV rates/money block export instead of collapsing to 0 (Codex 2026-11-30 finding)', () => {
+  const header = 'SKU,Origin,HTS,Unit Cost,Qty,Base Rate';
+  const makeCsv = (rate) => `${header}\nA,VN,0000.00.0000,100,10,${rate}\n`;
+
+  // 1. Blank Base Rate on unknown HTS -> blocked
+  const blank = analyzeBatchCsv(makeCsv(''), { isPro: true, defaultExtraTariffRate: 0 });
+  assert.equal(blank.exportBlocked, true);
+  assert.equal(blank.exportCsv, null);
+  assert.equal(blank.runbookMd, null);
+  assert.equal(blank.errors.length, 1);
+
+  // 2. Lone '%' and other malformed tokens -> blocked (must NOT coerce to 0%)
+  for (const badRate of ['%', '%%', '$', '$%', '$7.5', '7.5%%', '.', '-', 'oops', '"1,2%"']) {
+    const res = analyzeBatchCsv(makeCsv(badRate), { isPro: true, defaultExtraTariffRate: 0 });
+    assert.equal(res.exportBlocked, true, `Expected exportBlocked=true for Base Rate ${badRate}`);
+    assert.equal(res.exportCsv, null, `Expected exportCsv=null for Base Rate ${badRate}`);
+    assert.equal(res.runbookMd, null, `Expected runbookMd=null for Base Rate ${badRate}`);
+    assert.equal(res.rows.length, 0, `Expected 0 valid rows for Base Rate ${badRate}`);
+    assert.match(res.errors[0].message, /Invalid Base MFN Rate/);
+  }
+
+  // 3. Explicit 0 and 0% -> accepted ($0 MFN duty)
+  for (const zeroRate of ['0', '0%', '0.0%']) {
+    const res = analyzeBatchCsv(makeCsv(zeroRate), { isPro: true, defaultExtraTariffRate: 0 });
+    assert.equal(res.errors.length, 0, `Expected 0 errors for Base Rate "${zeroRate}"`);
+    assert.equal(res.exportBlocked, false);
+    assert.equal(res.rows.length, 1);
+    assert.equal(res.rows[0].breakdown.mfnDuty, 0);
+    assert.ok(res.exportCsv && res.runbookMd);
+  }
+
+  // 4. Valid 7.5% -> accepted ($75 MFN duty on $1,000 FOB)
+  const validPct = analyzeBatchCsv(makeCsv('7.5%'), { isPro: true, defaultExtraTariffRate: 0 });
+  assert.equal(validPct.errors.length, 0);
+  assert.equal(validPct.exportBlocked, false);
+  assert.equal(validPct.rows.length, 1);
+  assert.equal(validPct.rows[0].breakdown.mfnDuty, 75);
+
+  // 5. Symbol-only / cross-unit tokens in Unit Cost, Qty, Freight, Retail Price -> blocked
+  const badMoneyCases = [
+    ['Unit Cost "$"', 'SKU,Origin,HTS,Unit Cost,Qty,Base Rate\nA,VN,0000.00.0000,$,10,5%\n', /Invalid Unit Cost/],
+    ['Unit Cost "5%"', 'SKU,Origin,HTS,Unit Cost,Qty,Base Rate\nA,VN,0000.00.0000,5%,10,5%\n', /Invalid Unit Cost/],
+    ['Qty "$10"', 'SKU,Origin,HTS,Unit Cost,Qty,Base Rate\nA,VN,0000.00.0000,100,$10,5%\n', /Invalid Quantity/],
+    ['Freight "$"', 'SKU,Origin,HTS,Unit Cost,Qty,Freight,Base Rate\nA,VN,0000.00.0000,100,10,$,5%\n', /Invalid Freight/],
+    ['Retail Price "$"', 'SKU,Origin,HTS,Unit Cost,Qty,Retail Price,Base Rate\nA,VN,0000.00.0000,100,10,$,5%\n', /Invalid Retail Price/],
+  ];
+  for (const [label, csv, pattern] of badMoneyCases) {
+    const res = analyzeBatchCsv(csv, { isPro: true });
+    assert.equal(res.exportBlocked, true, `Expected exportBlocked=true for ${label}`);
+    assert.match(res.errors[0].message, pattern);
+  }
+});
+
+test('Built Offline Pro HTML blocks CSV and Runbook downloads on malformed "%" Base Rate and exports valid rates', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const proHtmlPath = path.join(root, 'release', 'us-import-duty-estimator-pro.html');
+  if (!fs.existsSync(proHtmlPath)) {
+    execFileSync(process.execPath, [path.join(root, 'scripts', 'build.mjs')], { cwd: root });
+  }
+  assert.ok(fs.existsSync(proHtmlPath), 'Expected built Offline Pro HTML');
+  const html = fs.readFileSync(proHtmlPath, 'utf8');
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'Expected inline <script> in built Pro HTML');
+
+  const elements = new Map();
+  const makeEl = (id, initial = {}) => {
+    const listeners = new Map();
+    const classes = new Set();
+    const el = {
+      id,
+      value: initial.value ?? '',
+      checked: Boolean(initial.checked),
+      disabled: Boolean(initial.disabled),
+      textContent: '',
+      innerHTML: '',
+      dataset: initial.dataset || {},
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
+        contains: (c) => classes.has(c),
+      },
+      addEventListener: (type, fn) => {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch: (type, ev = {}) => {
+        for (const fn of listeners.get(type) || []) fn(ev);
+      },
+      click: () => {
+        if (el.disabled) return;
+        for (const fn of listeners.get('click') || []) fn({});
+      },
+    };
+    elements.set(id, el);
+    return el;
+  };
+
+  for (const [id, val] of [
+    ['presetSelect', 'cotton-tees'], ['originSelect', 'CN'], ['entryDate', '2026-11-25'],
+    ['modeSelect', 'ocean'], ['unitCost', '8.50'], ['quantity', '500'], ['freight', '650'],
+    ['insurance', '45'], ['brokerFee', '125'], ['mfnRate', '16.5'], ['sec301Rate', '7.5'],
+    ['sec232Rate', '0'], ['extraRate', '10'], ['targetMargin', '60'], ['currentRetail', '28.00'],
+    ['batchEntryDate', '2026-11-25'], ['batchEntryBasis', 'consolidated'], ['batchExtraRate', '0'],
+    ['batchMargin', '60'], ['batchMode', 'ocean'], ['batchBroker', '0'], ['batchCsvText', ''],
+  ]) {
+    makeEl(id, { value: val });
+  }
+  for (const id of [
+    'usmcaCheck', 'originNote', 'kpiUnitLanded', 'kpiDutyPerUnit', 'kpiRecPrice',
+    'kpiCurrentMargin', 'kpiTotalTax', 'kpiEffRate', 'kpiTotalLanded', 'kpiEntryType',
+    'breakdownLines', 'singleWarnings', 'panelSingle', 'panelBatch', 'batchAlerts',
+    'batchSummary', 'batchTableWrap', 'batchTableBody', 'batchPager', 'batchPagerInfo',
+    'btnMoreSkus', 'btnLoadSampleCsv', 'btnAnalyzeBatch', 'btnClearBatch', 'csvFileInput',
+  ]) {
+    makeEl(id);
+  }
+  const btnDlCsv = makeEl('btnDlCsv', { disabled: true });
+  const btnDlRunbook = makeEl('btnDlRunbook', { disabled: true });
+
+  const downloads = [];
+  const blobContents = new Map();
+  let blobSeq = 0;
+
+  class FakeBlob {
+    constructor(parts, opts = {}) {
+      this.content = parts.join('');
+      this.type = opts.type || '';
+    }
+  }
+
+  const sandbox = {
+    document: {
+      getElementById: (id) => elements.get(id) || makeEl(id),
+      querySelectorAll: () => [],
+      createElement: () => {
+        const a = { href: '', download: '', click: () => downloads.push({ download: a.download, content: blobContents.get(a.href) }) };
+        return a;
+      },
+    },
+    Blob: FakeBlob,
+    URL: {
+      createObjectURL: (blob) => {
+        const u = `blob:test-${++blobSeq}`;
+        blobContents.set(u, blob.content);
+        return u;
+      },
+      revokeObjectURL: () => {},
+    },
+    FileReader: class {},
+  };
+
+  vm.runInNewContext(scriptMatch[1], sandbox);
+
+  const csvInput = elements.get('batchCsvText');
+  const analyzeBtn = elements.get('btnAnalyzeBatch');
+
+  // Lone '%' -> exports remain disabled & zero downloads
+  csvInput.value = 'SKU,Origin,HTS,Unit Cost,Qty,Base Rate\nA,VN,0000.00.0000,100,10,%\n';
+  analyzeBtn.click();
+  assert.equal(btnDlCsv.disabled, true);
+  assert.equal(btnDlRunbook.disabled, true);
+  btnDlCsv.click();
+  btnDlRunbook.click();
+  assert.equal(downloads.length, 0);
+
+  // Explicit 0 -> exports enabled with $0 MFN duty
+  csvInput.value = 'SKU,Origin,HTS,Unit Cost,Qty,Base Rate\nA,VN,0000.00.0000,100,10,0\n';
+  analyzeBtn.click();
+  assert.equal(btnDlCsv.disabled, false);
+  assert.equal(btnDlRunbook.disabled, false);
+
+  // Valid 7.5% -> exports enabled and CSV contains 75.00 duty
+  csvInput.value = 'SKU,Origin,HTS,Unit Cost,Qty,Base Rate\nA,VN,0000.00.0000,100,10,7.5%\n';
+  analyzeBtn.click();
+  assert.equal(btnDlCsv.disabled, false);
+  assert.equal(btnDlRunbook.disabled, false);
+  btnDlCsv.click();
+  btnDlRunbook.click();
+  assert.equal(downloads.length, 2);
+  assert.equal(downloads[0].download, 'us-landed-cost-breakdown.csv');
+  assert.match(downloads[0].content, /,75\.00,/);
+  assert.equal(downloads[1].download, 'ddp-pricing-runbook.md');
+});
+
 
