@@ -3,6 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const SITE_URL = (process.env.SITE_URL || 'https://us-import-duty-estimator.shoomaii.workers.dev').replace(/\/+$/, '');
 if (!/^https:\/\/[^\s"'<>]+$/.test(SITE_URL)) throw new Error(`Invalid SITE_URL: ${SITE_URL}`);
+const CF_BEACON_TOKEN = process.env.CF_BEACON_TOKEN || '';
+if (CF_BEACON_TOKEN && !/^[a-f0-9]{32}$/i.test(CF_BEACON_TOKEN)) throw new Error('Invalid CF_BEACON_TOKEN (expected 32 hex characters)');
+// Cloudflare Web Analytics (free, cookie-less page views and referrers). Only added when a token is set.
+const ANALYTICS_TAG = CF_BEACON_TOKEN
+  ? `\n  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${CF_BEACON_TOKEN}"}'></script>`
+  : '';
 const SHARE_TAGS = `
   <link rel="canonical" href="${SITE_URL}/" />
   <meta property="og:type" content="website" />
@@ -15,7 +21,7 @@ const SHARE_TAGS = `
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="US import duty & landed cost for your whole SKU list" />
   <meta name="twitter:description" content="Base duty, China Section 301, Section 232, FY2027 MPF and ocean HMF, plus margin and DDP price per SKU. Free for 5 SKUs, runs in your browser." />
-  <meta name="twitter:image" content="${SITE_URL}/og.png" />`;
+  <meta name="twitter:image" content="${SITE_URL}/og.png" />${ANALYTICS_TAG}`;
 
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
