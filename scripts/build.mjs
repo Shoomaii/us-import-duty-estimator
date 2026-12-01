@@ -7,7 +7,7 @@ const CF_BEACON_TOKEN = process.env.CF_BEACON_TOKEN || '';
 if (CF_BEACON_TOKEN && !/^[a-f0-9]{32}$/i.test(CF_BEACON_TOKEN)) throw new Error('Invalid CF_BEACON_TOKEN (expected 32 hex characters)');
 // Cloudflare Web Analytics (free, cookie-less page views and referrers). Only added when a token is set.
 const ANALYTICS_TAG = CF_BEACON_TOKEN
-  ? `\n  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${CF_BEACON_TOKEN}"}'></script>`
+  ? `\n  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${CF_BEACON_TOKEN}"}'></script>`
   : '';
 const SHARE_TAGS = `
   <link rel="canonical" href="${SITE_URL}/" />
