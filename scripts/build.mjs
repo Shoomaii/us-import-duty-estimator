@@ -1,11 +1,39 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+const SITE_URL = (process.env.SITE_URL || 'https://us-import-duty-estimator.shoomaii.workers.dev').replace(/\/+$/, '');
+if (!/^https:\/\/[^\s"'<>]+$/.test(SITE_URL)) throw new Error(`Invalid SITE_URL: ${SITE_URL}`);
+const SHARE_TAGS = `
+  <link rel="canonical" href="${SITE_URL}/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="${SITE_URL}/" />
+  <meta property="og:title" content="US import duty & landed cost for your whole SKU list" />
+  <meta property="og:description" content="Base duty, China Section 301, Section 232, FY2027 MPF and ocean HMF, plus margin and DDP price per SKU. Free for 5 SKUs, runs in your browser." />
+  <meta property="og:image" content="${SITE_URL}/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="US import duty & landed cost for your whole SKU list" />
+  <meta name="twitter:description" content="Base duty, China Section 301, Section 232, FY2027 MPF and ocean HMF, plus margin and DDP price per SKU. Free for 5 SKUs, runs in your browser." />
+  <meta name="twitter:image" content="${SITE_URL}/og.png" />`;
+
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const engineSrc = fs.readFileSync(path.join(root, 'src', 'duty_engine.mjs'), 'utf8')
   .replace(/^export\s+/gm, '');
+
+const CONTACT_EMAIL = process.env.CONTACT_EMAIL || '';
+if (CONTACT_EMAIL && !/^[^\s@"'<>?]+@[^\s@"'<>?]+\.[a-z]{2,}$/i.test(CONTACT_EMAIL)) {
+  throw new Error(`Invalid CONTACT_EMAIL: ${CONTACT_EMAIL}`);
+}
+// No personal address is baked in. Without PRO_CHECKOUT_URL (or CONTACT_EMAIL) the Pro button shows "coming soon";
+// without SERVICE_URL (or CONTACT_EMAIL) the done-for-you offer is hidden.
+const PRO_HREF = process.env.PRO_CHECKOUT_URL || (CONTACT_EMAIL ? `mailto:${CONTACT_EMAIL}?subject=US%20Import%20Duty%20Estimator%20Offline%20Pro%20(%2419)&body=Hi%2C%20please%20send%20the%20checkout%20link%20for%20the%20US%20Import%20Duty%20Estimator%20Offline%20Pro%20HTML%20(%2419).` : '');
+const SERVICE_HREF = process.env.SERVICE_URL || (CONTACT_EMAIL ? `mailto:${CONTACT_EMAIL}?subject=Done-for-you%20landed%20cost%20sheet%20(%24149)&body=Hi%2C%20I%27d%20like%20a%20done-for-you%20landed-cost%20sheet.%20Store%20URL%3A%20%0AApprox.%20SKU%20count%3A%20%0AOrigin%20countries%3A%20` : '');
+for (const [name, v] of [['PRO_CHECKOUT_URL', PRO_HREF], ['SERVICE_URL', SERVICE_HREF]]) {
+  if (v && !/^(https:\/\/|mailto:)[^\s"'<>]+$/.test(v)) throw new Error(`Invalid ${name}: ${v}`);
+}
 
 function renderHtml({ isPro }) {
   const title = isPro
@@ -18,7 +46,7 @@ function renderHtml({ isPro }) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${title}</title>
-  <meta name="description" content="Calculate US import duties (Base MFN + China Section 301 + Section 232 + CBP MPF + Ocean HMF), full landed cost per unit, and Shopify DDP retail pricing — single SKU or batch CSV, 100% in your browser." />
+  <meta name="description" content="Calculate US import duties (Base MFN + China Section 301 + Section 232 + CBP MPF + Ocean HMF), full landed cost per unit, and Shopify DDP retail pricing — single SKU or batch CSV, 100% in your browser." />${isPro ? '' : SHARE_TAGS}
   <style>
     :root {
       --bg: #f6f7f5;
@@ -340,12 +368,12 @@ function renderHtml({ isPro }) {
           <strong>Need Unlimited SKUs + Shopify/ERP Landed Cost CSV &amp; DDP Runbook Exports?</strong>
           <div style="font-size:13.5px;color:var(--muted);">Free web preview shows the first 5 SKUs. Get the <strong>Offline Pro Single-File HTML ($19 one-time)</strong> — runs 100% locally with zero subscription, unlimited SKUs, and 1-click CSV + Markdown runbook exports.</div>
         </div>
-        <a class="btn btn-primary" href="${process.env.PRO_CHECKOUT_URL || 'mailto:jshoomaii@gmail.com?subject=US%20Import%20Duty%20Estimator%20Offline%20Pro%20(%2419)&body=Hi%2C%20please%20send%20the%20checkout%20link%20for%20the%20US%20Import%20Duty%20Estimator%20Offline%20Pro%20HTML%20(%2419).'}" ${process.env.PRO_CHECKOUT_URL ? 'target="_blank" rel="noopener"' : ''}>Get Offline Pro ($19)</a>
+        ${PRO_HREF ? `<a class="btn btn-primary" href="${PRO_HREF}" ${PRO_HREF.startsWith('https://') ? 'target="_blank" rel="noopener"' : ''}>Get Offline Pro ($19)</a>` : `<span class="btn btn-primary" aria-disabled="true" style="opacity:.6;cursor:default;">Offline Pro ($19): coming soon</span>`}
       </div>
-      <div id="serviceCta" style="margin-top:12px;padding:12px 14px;border:1px dashed #cbd5e1;border-radius:10px;font-size:13.5px;color:var(--muted);">
+      ${SERVICE_HREF ? `<div id="serviceCta" style="margin-top:12px;padding:12px 14px;border:1px dashed #cbd5e1;border-radius:10px;font-size:13.5px;color:var(--muted);">
         <strong>Rather not do it yourself?</strong> Send your SKU list (product, HTS code if known, origin country, unit cost) and get back a reviewed landed-cost + suggested DDP retail price sheet ready for Shopify/Amazon import within 48h. <strong>Flat $149 up to 500 SKUs.</strong>
-        <a href="${process.env.SERVICE_URL || 'mailto:jshoomaii@gmail.com?subject=Done-for-you%20landed%20cost%20sheet%20(%24149)&body=Hi%2C%20I%27d%20like%20a%20done-for-you%20landed-cost%20sheet.%20Store%20URL%3A%20%0AApprox.%20SKU%20count%3A%20%0AOrigin%20countries%3A%20'}" style="font-weight:600;">Request a done-for-you sheet &rarr;</a>
-      </div>
+        <a href="${SERVICE_HREF}" style="font-weight:600;">Request a done-for-you sheet &rarr;</a>
+      </div>` : ''}
       `}
     </section>
 
@@ -652,3 +680,10 @@ fs.writeFileSync(proPath, renderHtml({ isPro: true }), 'utf8');
 
 console.log(`Built Free Web Preview: ${freePath}`);
 console.log(`Built Offline Pro HTML: ${proPath}`);
+
+// Search-engine files for the free page (served from ./public).
+{
+  const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+  fs.writeFileSync(path.join(pub, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${SITE_URL}/sitemap.xml\n`);
+  fs.writeFileSync(path.join(pub, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><lastmod>${new Date().toISOString().slice(0, 10)}</lastmod></url>\n</urlset>\n`);
+}

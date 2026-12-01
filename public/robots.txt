@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://us-import-duty-estimator.shoomaii.workers.dev/sitemap.xml
