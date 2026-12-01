@@ -389,8 +389,9 @@ function renderHtml({ isPro }) {
   </div>
 
   <script>
+  (() => {
     const IS_PRO = ${isPro ? 'true' : 'false'};
-    ${engineSrc}
+    ${isPro ? engineSrc : engineSrc.replace('isPro = false,', '_requestedPro = false,').replace(/const visibleRows = isPro \? computed : computed\.slice\(0, CBP_RULES\.freePreviewSkuLimit\);\s*const truncatedCount = isPro \? 0 : Math\.max\(0, computed\.length - CBP_RULES\.freePreviewSkuLimit\);\s*const exportBlocked = errors\.length > 0 \|\| computed\.length === 0 \|\| !isPro;/, 'const isPro = false;\n  const visibleRows = computed.slice(0, CBP_RULES.freePreviewSkuLimit);\n  const truncatedCount = Math.max(0, computed.length - CBP_RULES.freePreviewSkuLimit);\n  const exportBlocked = true;')}
 
     const SAMPLE_CSV = [
       'SKU,Product,Origin,HTS,Unit Cost,Qty,Freight,Mode,Retail Price,USMCA',
@@ -524,23 +525,53 @@ function renderHtml({ isPro }) {
     const BATCH_PAGE_SIZE = 250;
     let lastBatch = null;
     let batchVisibleLimit = BATCH_PAGE_SIZE;
+    let fileLoadSeq = 0;
+    let activeFileLoadSeq = 0;
+    let activeFileReader = null;
 
-    function invalidateBatch(reason = 'Batch inputs changed — click "Analyze Batch SKUs" to refresh results before exporting.') {
-      if (IS_PRO) {
-        document.getElementById('btnDlCsv').disabled = true;
-        document.getElementById('btnDlRunbook').disabled = true;
-      }
-      if (!lastBatch) return;
+    function clearBatchViews() {
+      document.getElementById('batchSummary').classList.add('hidden');
+      document.getElementById('batchTableWrap').classList.add('hidden');
+      document.getElementById('batchPager').classList.add('hidden');
+      document.getElementById('btnMoreSkus').disabled = true;
+    }
+
+    function invalidateBatch(
+      reason = 'Batch inputs changed — click "Analyze Batch SKUs" to refresh results before exporting.',
+      tone = 'warn',
+      forceShow = false
+    ) {
+      ${isPro ? `document.getElementById('btnDlCsv').disabled = true;
+      document.getElementById('btnDlRunbook').disabled = true;` : ''}
+      document.getElementById('btnMoreSkus').disabled = true;
+      const hadBatch = Boolean(lastBatch);
       lastBatch = null;
+      if (!hadBatch && !forceShow) return;
       if (reason) {
-        document.getElementById('batchAlerts').innerHTML = \`<div class="alert alert-warn"><strong>Analysis out of date (exports disabled):</strong> \${esc(reason)}</div>\`;
+        const cls = tone === 'err' ? 'alert alert-err' : 'alert alert-warn';
+        const prefix = tone === 'err' ? 'File error (exports disabled):' : 'Analysis out of date (exports disabled):';
+        document.getElementById('batchAlerts').innerHTML = \`<div class="\${cls}"><strong>\${prefix}</strong> \${esc(reason)}</div>\`;
       }
+    }
+
+    function cancelActiveFileLoad() {
+      fileLoadSeq += 1;
+      activeFileLoadSeq = 0;
+      if (activeFileReader && typeof activeFileReader.abort === 'function') {
+        try { activeFileReader.abort(); } catch {}
+      }
+      activeFileReader = null;
+      document.getElementById('btnAnalyzeBatch').disabled = false;
     }
 
     ['batchCsvText','batchEntryDate','batchEntryBasis','batchExtraRate','batchMargin','batchMode','batchBroker'].forEach((id) => {
       const el = document.getElementById(id);
-      el.addEventListener('input', () => invalidateBatch());
-      el.addEventListener('change', () => invalidateBatch());
+      const onEdit = () => {
+        if (id === 'batchCsvText') cancelActiveFileLoad();
+        invalidateBatch();
+      };
+      el.addEventListener('input', onEdit);
+      el.addEventListener('change', onEdit);
     });
 
     function renderBatchRows(res) {
@@ -560,11 +591,14 @@ function renderHtml({ isPro }) {
         </tr>\`;
       }).join('');
       const pager = document.getElementById('batchPager');
+      const moreBtn = document.getElementById('btnMoreSkus');
       if (res.rows.length > slice.length) {
         pager.classList.remove('hidden');
+        moreBtn.disabled = false;
         document.getElementById('batchPagerInfo').textContent = \`Showing \${slice.length.toLocaleString()} of \${res.rows.length.toLocaleString()} SKUs (exports include all \${res.totalSkus.toLocaleString()} SKUs)\`;
       } else {
         pager.classList.add('hidden');
+        moreBtn.disabled = true;
       }
     }
 
@@ -575,16 +609,20 @@ function renderHtml({ isPro }) {
     });
 
     function runBatch() {
+      if (activeFileLoadSeq) return;
       const text = document.getElementById('batchCsvText').value;
       batchVisibleLimit = BATCH_PAGE_SIZE;
+      const rawExtra = document.getElementById('batchExtraRate').value;
+      const rawMargin = document.getElementById('batchMargin').value;
+      const rawBroker = document.getElementById('batchBroker').value;
       const res = analyzeBatchCsv(text, {
         isPro: IS_PRO,
         entryDate: document.getElementById('batchEntryDate').value || DEFAULT_ENTRY_DATE,
         entryBasis: document.getElementById('batchEntryBasis').value,
-        defaultExtraTariffRate: Number(document.getElementById('batchExtraRate').value || 0),
-        defaultTargetMarginPct: Number(document.getElementById('batchMargin').value || 60),
+        defaultExtraTariffRate: rawExtra === '' ? 0 : Number(rawExtra),
+        defaultTargetMarginPct: rawMargin === '' ? '' : Number(rawMargin),
         defaultShippingMode: document.getElementById('batchMode').value,
-        defaultBrokerFee: Number(document.getElementById('batchBroker').value || 0),
+        defaultBrokerFee: rawBroker === '' ? 0 : Number(rawBroker),
       });
       lastBatch = res;
 
@@ -612,63 +650,76 @@ function renderHtml({ isPro }) {
 
         renderBatchRows(res);
       } else {
-        sumEl.classList.add('hidden');
-        wrapEl.classList.add('hidden');
-        document.getElementById('batchPager').classList.add('hidden');
+        clearBatchViews();
       }
 
-      if (IS_PRO) {
-        document.getElementById('btnDlCsv').disabled = res.exportBlocked;
-        document.getElementById('btnDlRunbook').disabled = res.exportBlocked;
-      }
+      ${isPro ? `document.getElementById('btnDlCsv').disabled = res.exportBlocked;
+      document.getElementById('btnDlRunbook').disabled = res.exportBlocked;` : ''}
     }
 
     document.getElementById('btnLoadSampleCsv').addEventListener('click', () => {
+      cancelActiveFileLoad();
       document.getElementById('batchCsvText').value = SAMPLE_CSV;
       runBatch();
     });
     document.getElementById('btnAnalyzeBatch').addEventListener('click', runBatch);
     document.getElementById('btnClearBatch').addEventListener('click', () => {
+      cancelActiveFileLoad();
       document.getElementById('batchCsvText').value = '';
       document.getElementById('batchAlerts').innerHTML = '';
-      document.getElementById('batchSummary').classList.add('hidden');
-      document.getElementById('batchTableWrap').classList.add('hidden');
-      document.getElementById('batchPager').classList.add('hidden');
+      clearBatchViews();
       invalidateBatch('');
     });
     document.getElementById('csvFileInput').addEventListener('change', (ev) => {
       const f = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
       if (!f) return;
-      invalidateBatch('Loading replacement CSV file...');
+      cancelActiveFileLoad();
+      const seq = ++fileLoadSeq;
+      activeFileLoadSeq = seq;
+      document.getElementById('btnAnalyzeBatch').disabled = true;
+      invalidateBatch('Loading replacement CSV file...', 'warn', true);
       const reader = new FileReader();
+      activeFileReader = reader;
       reader.onload = () => {
+        if (seq !== fileLoadSeq) return;
+        activeFileLoadSeq = 0;
+        activeFileReader = null;
+        document.getElementById('btnAnalyzeBatch').disabled = false;
         document.getElementById('batchCsvText').value = String(reader.result || '');
-        ev.target.value = '';
         runBatch();
       };
       reader.onerror = () => {
-        ev.target.value = '';
-        invalidateBatch('Failed to read CSV file.');
+        if (seq !== fileLoadSeq) return;
+        activeFileLoadSeq = 0;
+        activeFileReader = null;
+        document.getElementById('btnAnalyzeBatch').disabled = false;
+        clearBatchViews();
+        invalidateBatch('Failed to read CSV file. Check file permissions and try again.', 'err', true);
       };
       reader.readAsText(f);
     });
 
-    if (IS_PRO) {
-      function dl(filename, content, mime) {
-        const blob = new Blob([content], { type: mime });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(a.href);
+    ${isPro ? `function dl(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      if (document.body && typeof document.body.appendChild === 'function') {
+        document.body.appendChild(a);
       }
-      document.getElementById('btnDlCsv').addEventListener('click', () => {
-        if (lastBatch && !lastBatch.exportBlocked && lastBatch.exportCsv) dl('us-landed-cost-breakdown.csv', lastBatch.exportCsv, 'text/csv;charset=utf-8');
-      });
-      document.getElementById('btnDlRunbook').addEventListener('click', () => {
-        if (lastBatch && !lastBatch.exportBlocked && lastBatch.runbookMd) dl('ddp-pricing-runbook.md', lastBatch.runbookMd, 'text/markdown;charset=utf-8');
-      });
+      a.click();
+      if (typeof a.remove === 'function') a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
+    document.getElementById('btnDlCsv').addEventListener('click', () => {
+      if (lastBatch && !lastBatch.exportBlocked && lastBatch.exportCsv) dl('us-landed-cost-breakdown.csv', lastBatch.exportCsv, 'text/csv;charset=utf-8');
+    });
+    document.getElementById('btnDlRunbook').addEventListener('click', () => {
+      if (lastBatch && !lastBatch.exportBlocked && lastBatch.runbookMd) dl('ddp-pricing-runbook.md', lastBatch.runbookMd, 'text/markdown;charset=utf-8');
+    });` : ''}
+  })();
   </script>
 </body>
 </html>
